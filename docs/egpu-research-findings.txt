@@ -1,0 +1,348 @@
+================================================================================
+eGPU RESEARCH FINDINGS: Intel Arc Pro B70 on AMD TUXEDO Laptop via USB4/TB
+================================================================================
+Date: 2026-05-10
+
+================================================================================
+1. TUXEDO InfinityBook Pro 14 Gen10 (AMD) - USB4 vs Thunderbolt
+================================================================================
+
+The TUXEDO InfinityBook Pro 14 Gen10 (AMD) has USB4 ports, NOT Thunderbolt
+certified. Sources:
+
+- Notebookcheck review: refers to "USB4 port on the back" and "USB-C port on
+  the left side" for charging. Calls out "USB4 & USB-C Charging" but never
+  says "Thunderbolt 4" for the AMD model.
+
+- TechPowerUp article: "Up to 3 external monitors can be driven via USB4,
+  USB-C 3.2 Gen 2 and HDMI 2.1."
+
+- TUXEDO's own product page differentiates: Intel Gen9 models advertise
+  "Thunderbolt 4 & USB-C Charging" while AMD models advertise "USB4 & USB-C
+  Charging".
+
+- The TUXEDO FAQ page for Gen10 AMD does NOT mention Thunderbolt anywhere,
+  confirming USB4-only.
+
+IMPORTANT DISTINCTION: AMD Ryzen AI 300 series (which includes the Ryzen 7 H
+255 - likely a Ryzen AI 7 350 or similar "H" SKU) has an integrated USB4
+controller. This is USB4 v1 (40Gbps signaling). USB4 mandates Thunderbolt 3
+backward compatibility, meaning:
+
+  - The USB4 port WILL work with Thunderbolt 3 eGPU enclosures (like Razer
+    Core X with Titan Ridge controller).
+  - The USB4 port WILL work with USB4 eGPU adapters using ASM2464PDX (like
+    the UT4G-BK7).
+  - It is NOT Thunderbolt 4 certified (Intel certification costs money and
+    requires Intel validation), but functionally USB4 = TB4 in capability.
+
+================================================================================
+2. USB4 PCIe Tunneling Limitations
+================================================================================
+
+USB4 v1 (40Gbps):
+- PCIe tunneling is OPTIONAL in the USB4 spec for peripheral devices but
+  MANDATORY for hosts that support Thunderbolt 3 compatibility.
+- AMD's integrated USB4 controller does support PCIe tunneling (confirmed by
+  the egpu.io thread where TUXEDO InfinityBook Pro 15 Gen9 AMD worked with an
+  RTX 3090 eGPU at "64Gbps-M" - this refers to PCIe 4.0 x4 over USB4 v1
+  using ASM2464PDX encoding: 64Gbps raw PCIe bandwidth tunneled through
+  40Gbps USB4 physical layer).
+- Effective bandwidth: ~32Gbps (PCIe 4.0 x4 = ~7.88 GB/s raw, but USB4
+  tunnel overhead reduces this; ASM2464PDX with its encoding scheme can
+  achieve ~3.6-3.8 GB/s effective throughput).
+
+Key bandwidth reality check:
+- Thunderbolt 3: PCIe 3.0 x4 = ~32 Gbps raw, ~22 Gbps effective
+- Thunderbolt 4: PCIe 3.0 x4 = same raw bandwidth (Intel mandate, not faster)
+- USB4 v1 with ASM2464PDX: PCIe 4.0 x4 = 64 Gbps raw, ~28-32 Gbps effective
+  (the encoding advantage comes from newer PCIe generation)
+
+Bottom line: The TUXEDO laptop's USB4 port with the UT4G-BK7 (ASM2464PDX)
+will give roughly 28-32 Gbps effective PCIe bandwidth to the GPU, which is
+~PCIe 3.0 x4 equivalent in real-world throughput. This is the standard eGPU
+bottleneck everyone deals with. Not ideal for high-end gaming but workable
+for compute/AI workloads.
+
+================================================================================
+3. Intel Arc GPU eGPU Compatibility - General Findings
+================================================================================
+
+From Reddit r/IntelArc (Aug 2025): "How is External GPU support for Intel ARC?"
+
+KEY QUOTE: "Intel support has commented on at least one ticket saying they
+didn't intend for eGPU support."
+
+Another key quote: "For Intel ARC GPU's rebar support is critical."
+
+Additional concerns:
+- Arc GPUs are heavily dependent on PCIe bandwidth for performance
+- The eGPU bottleneck (~32 Gbps vs 128 Gbps for native PCIe 4.0 x8) hits Arc
+  harder than AMD/NVIDIA because Arc's architecture relies more on PCIe
+  throughput for its tile-based rendering
+- ReBAR (Resizable BAR) is mandatory for acceptable Arc performance; without
+  it, Arc GPUs lose 20-40% performance even in desktop setups
+
+Intel Arc Pro B70 specific:
+- This is a workstation/professional card (Pro series)
+- 32GB VRAM variant - likely targeted at AI/rendering workloads
+- Should use the same Intel Xe driver stack (i915 or xe kernel driver)
+- Professional cards sometimes have better Linux support than consumer Arc
+- The B-series (Battlemage) is newer architecture than A-series (Alchemist)
+
+================================================================================
+4. Intel GPU on AMD Host via eGPU - The Unusual Combo
+================================================================================
+
+This is a rare configuration. Here's what to expect:
+
+a) Driver situation:
+   - Intel Arc uses the i915 kernel driver (or the newer 'xe' driver for
+     Battlemage/Tile architecture on kernel 6.8+)
+   - The AMD iGPU uses the amdgpu driver
+   - Both drivers coexist fine on Linux
+   - TUXEDO OS (Ubuntu 24.04 based) ships a recent kernel with both drivers
+
+b) Known issues:
+   - Some users report that Intel Arc cards need to be the PRIMARY GPU in
+     certain configurations, which is impossible in an eGPU setup
+   - Arc's multi-tile architecture uses PCIe bandwidth for inter-tile
+     communication; eGPU bandwidth starvation could cause instability
+   - Arc GPUs may not initialize properly if the BIOS doesn't allocate
+     sufficient PCIe resources to the Thunderbolt/USB4 bridge
+
+c) Success stories:
+   - There ARE reports on egpu.io of Arc A770 and A750 working in eGPU
+     enclosures, mostly on Intel-host laptops
+   - AMD-host eGPU with Arc is much rarer but not unheard of
+   - One Reddit thread from r/eGPU (Sep 2024) confirms eGPU works on AMD
+     Ryzen USB4 laptops in general: "USB4 host... will work with eGPU"
+
+================================================================================
+5. AMD BIOS/UEFI Requirements for eGPU
+================================================================================
+
+CRITICAL BIOS SETTINGS needed for eGPU on AMD laptop:
+
+a) Above 4G Decoding - MUST BE ENABLED
+   - This allows the BIOS to map PCIe device BARs above the 4GB address
+     boundary. Required for any GPU with >4GB VRAM and for ReBAR.
+
+b) Resizable BAR (ReBAR) / Smart Access Memory (SAM) - MUST BE ENABLED
+   - AMD calls it "Smart Access Memory" (SAM) in their BIOS menus
+   - This is CRITICAL for Intel Arc GPUs specifically
+   - Without ReBAR, Arc performance drops 20-40% and some games/apps may not
+     work at all
+   - TUXEDO laptops typically expose this in BIOS since they're Linux-first
+
+c) Thunderbolt/USB4 Security Level - SET TO "No Security" or "User"
+   - If set to "Secure" or "DP++ only", PCIe tunneling is blocked
+   - "No Security" auto-authorizes all Thunderbolt/USB4 PCIe devices
+   - "User Authorization" requires boltctl or sysfs manual authorization
+   - Look for: "Thunderbolt Security" or "USB4 Security Level" in BIOS
+
+d) Thunderbolt Boot Support / PCIe Tunneling - ENABLE
+   - Some AMD BIOSes have separate toggles for "Thunderbolt support" even
+     on USB4 ports
+
+e) IOMMU - Should be ENABLED for security
+   - Modern Linux kernels work fine with IOMMU on for Thunderbolt
+   - If you get DMA errors, try iommu=pt (passthrough mode)
+
+================================================================================
+6. Linux Kernel Parameters
+================================================================================
+
+Recommended kernel command line additions for AMD + eGPU:
+
+  amd_iommu=on iommu=pt pci=realloc pcie_aspm=off
+
+Parameter explanations:
+
+  amd_iommu=on
+    - Ensures AMD IOMMU is active (usually default on modern kernels)
+
+  iommu=pt
+    - Sets IOMMU to passthrough mode for devices not explicitly managed
+    - Helps avoid DMA remapping issues with Thunderbolt devices
+    - Alternative: remove entirely if IOMMU causes problems
+
+  pci=realloc
+    - Forces the kernel to reallocate PCI resources
+    - CRITICAL for eGPU: the BIOS may not allocate enough PCI bridge
+      window space for a full GPU, and this tells the kernel to redo it
+    - Some eGPU setups simply won't work without this
+
+  pcie_aspm=off
+    - Disables Active State Power Management on PCIe
+    - Prevents the Thunderbolt/USB4 link from going into low-power states
+      that can cause device disconnects or GPU hangs
+    - May increase power consumption slightly
+
+Optional (try if needed):
+
+  pci=assign-busses
+    - Assign PCI bus numbers more aggressively
+    - Helps if the eGPU gets a bus number conflict
+
+  thunderbolt.force_power=1
+    - Force Thunderbolt controller to stay powered (Intel TB only)
+
+  thunderbolt.host_reset=true
+    - Reset the Thunderbolt host controller on boot
+
+NOTE for AMD USB4: The "thunderbolt.*" parameters above apply to Intel
+Thunderbolt controllers. AMD USB4 uses different kernel infrastructure
+(amd_usb4 or native USB4 stack in kernel 6.7+). Check 'dmesg | grep -i usb4'
+after boot to see what's recognized.
+
+================================================================================
+7. boltd and Thunderbolt Authorization on AMD
+================================================================================
+
+boltd works on ANY system that has a Thunderbolt/USB4 controller exposed
+through the Linux kernel Thunderbolt subsystem. This includes AMD USB4 hosts.
+
+How it works:
+- Install: apt install bolt bolt-tools
+- Check: boltctl list (shows connected but unauthorized devices)
+- Authorize: boltctl authorize <device-uuid>
+- Auto-authorize: boltctl enroll <device-uuid> --policy auto
+
+Alternative without boltd (kernel native method):
+  # Check security level
+  cat /sys/bus/thunderbolt/devices/domain0/security
+
+  # Authorize a device (if security=user)
+  echo 1 > /sys/bus/thunderbolt/devices/0-0/authorized
+
+  # Or set domain to no-security (dangerous, but easy)
+  # This must be done in BIOS ideally
+
+The egpu.io community recommends:
+- Set BIOS Thunderbolt Security to "No Security" or "User Authorization"
+- If using User mode, enroll the eGPU once with boltctl enroll
+- boltd is generally reliable on AMD USB4 (the kernel thunderbolt subsystem
+  is what matters, and that works regardless of CPU vendor)
+
+NOTE: Some AMD laptops with USB4 do NOT expose the port through the
+thunderbolt subsystem but through the USB4 subsystem. In that case:
+  ls /sys/bus/thunderbolt/  # if empty, check USB4
+  ls /sys/class/thunderbolt/  # alternative path
+
+If the enclosure doesn't show in boltctl at all:
+- The USB4 host may not have PCIe tunneling enabled in BIOS
+- The cable might not be Thunderbolt/USB4 capable (passive USB-C cables
+  only do 20Gbps, active TB4 cables needed for 40Gbps)
+- Some USB4 implementations only do USB/DP tunneling, not PCIe
+
+================================================================================
+8. UT4G-BK7 Enclosure Specifics
+================================================================================
+
+Confirmed from ADT-Link product page and egpu.io forums:
+
+- Master chip: ASMedia ASM2464PDX
+  - "PDX" variant (earlier reports said ASM2464PD, "PDX" is the updated
+    version with better firmware)
+  - Integrates USB4/Thunderbolt Gen3x2 and PCIe Gen4x4
+  - Compliant with USB4 Specification Rev 1.0
+
+- PCIe interface: x16 physical slot, electrically x4 (PCIe 4.0)
+  - The ASM2464PDX exposes x4 PCIe 4.0 lanes to the GPU
+  - Physical x16 slot for mechanical compatibility
+
+- USB4/TB connection: USB4 v1 (40Gbps), backward compatible with TB3/TB4
+
+- Power: The BK7 variant comes with a 700W PSU bracket
+  - Does NOT provide Power Delivery to the host laptop
+  - Confirmed: "has no PD" per egpu.io forum
+  - Must charge laptop separately
+
+Known issues with ASM2464PDX:
+- "ADT-Link UT3G/UT4G restarting (not seeing device) when connected to TB3
+  Intel 10th-Gen HP Elitebook 840 G7" - indicates some host compatibility
+  issues exist
+- Some users need Thunderbolt 5 hubs as workarounds for PD issues
+- Firmware updates from ASMedia may be needed; not easily user-updatable
+
+Arc GPU compatibility with UT4G-BK7:
+- No specific Arc compatibility issues reported, but also very few users
+  have tried this combination
+- The ASM2464PDX is a protocol bridge - it doesn't care about GPU vendor
+- Arc-specific considerations:
+  * Needs PCIe ReBAR support (handled by host BIOS, not enclosure)
+  * The x4 PCIe 4.0 link might be too narrow for Arc's tile interconnect
+  * Arc B-series (Battlemage) may handle bandwidth limitations better than
+    A-series (Alchemist) due to architectural improvements
+
+================================================================================
+9. Summary: Will This Specific Combination Work?
+================================================================================
+
+Setup: TUXEDO InfinityBook Pro 14 Gen10 (AMD Ryzen 7 H 255, Radeon 780M) +
+       UT4G-BK7 (ASM2464PDX, 700W PSU) +
+       Intel Arc Pro B70 32GB
+
+LIKELIHOOD OF WORKING: Medium (60-70% chance)
+
+REASONS IT SHOULD WORK:
+  1. USB4 on AMD Ryzen AI 300 supports PCIe tunneling ✓
+  2. UT4G-BK7 is a USB4/TB3-compatible eGPU adapter ✓
+  3. Intel Arc B-series has Linux drivers (i915, kernel 6.8+) ✓
+  4. Multiple GPU vendors coexist fine on Linux ✓
+  5. TUXEDO laptops have accessible BIOS with configurable options ✓
+  6. Precedent exists on egpu.io for USB4 AMD laptops with eGPUs ✓
+
+KNOWN RISKS:
+  1. Intel Arc + eGPU is NOT officially supported by Intel ⚠
+  2. Arc's ReBAR dependency is absolute; BIOS must support it ⚠
+  3. AMD USB4 PCIe tunneling might have quirks on this specific model ⚠
+  4. Arc's tile architecture may be bandwidth-starved on x4 link ⚠
+  5. Very few (possibly zero) users have tested this exact combination ⚠
+  6. "Pro" series cards sometimes need special kernel parameters ⚠
+
+PRE-FLIGHT CHECKLIST (BEFORE BUYING/PLUGGING IN):
+  [ ] Verify BIOS has Above 4G Decoding option
+  [ ] Verify BIOS has ReBAR/SAM setting
+  [ ] Verify BIOS shows USB4/TB Security Level settings
+  [ ] Check lspci -tv for existing USB4 controller in TUXEDO OS
+  [ ] Ensure you have an active Thunderbolt 4 cable (not passive USB-C)
+  [ ] Update TUXEDO OS kernel to latest available (6.11+ recommended)
+  [ ] Install Intel GPU tools: intel-gpu-tools, mesa-utils
+
+FIRST-BOOT PROCEDURE:
+  1. Set BIOS: Above 4G = Enabled, ReBAR = Enabled, USB4 Security = User
+  2. Add kernel params: amd_iommu=on iommu=pt pci=realloc pcie_aspm=off
+  3. Boot without eGPU connected
+  4. Connect eGPU + cable after boot
+  5. Check: dmesg -w (look for PCIe enumeration or USB4 tunnel errors)
+  6. Check: boltctl list (authorize if needed)
+  7. Check: lspci | grep -i vga (should show both AMD iGPU and Intel Arc)
+  8. Install Intel compute runtime if needed for AI workloads
+
+================================================================================
+10. Key Sources
+================================================================================
+
+- egpu.io thread: "32Gbps-USB4v1 or 64Gbps-USB4v1 eGPU port on TUXEDO
+  InfinityBook Pro 15 Gen9 AMD" (Feb 2025) - CONFIRMS eGPU works on
+  TUXEDO AMD USB4 laptops
+
+- Reddit r/eGPU: "Does an eGPU work with a USB 4 connection NOT a
+  Thunderbolt?" (Sep 2024) - CONFIRMS USB4 eGPU works on AMD, USB4
+  hosts support TB3
+
+- Reddit r/IntelArc: "How is External GPU support for Intel ARC?"
+  (Aug 2025) - WARNS that Intel doesn't officially support eGPU and
+  bandwidth limitations are severe for Arc
+
+- ADT-Link product page: UT4G-BK7 specs confirm ASM2464PDX chipset
+
+- Linux Kernel docs: "USB4 and Thunderbolt" documentation covers
+  security levels and authorization via sysfs
+
+- TUXEDO Computers FAQ: Gen10 AMD page confirms USB4, NO Thunderbolt
+  mentions (Intel models have TB4, AMD have USB4)
+
+================================================================================

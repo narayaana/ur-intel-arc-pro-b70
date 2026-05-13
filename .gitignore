@@ -1,0 +1,13 @@
+tools/ipex-llm-ollama-portable/
+output/downloads/
+*.tar.gz
+*.tgz
+.env
+__pycache__/
+.venv/
+
+# Editor swap files
+*.swp
+*.swo
+*~
+
