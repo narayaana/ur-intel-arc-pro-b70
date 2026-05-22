@@ -1,9 +1,16 @@
 SHELL := /bin/bash
 
-.PHONY: all install-prerequisites clean detect-egpu setup-sycl benchmark
+.PHONY: all install-prerequisites clean detect-egpu setup-sycl benchmark apply-kernel-fixes
 
 ## ── Full pipeline ────────────────────────────────────────────────
-all: install-prerequisites detect-egpu setup-sycl benchmark
+all: apply-kernel-fixes install-prerequisites detect-egpu setup-sycl benchmark
+
+## ── Kernel & Stability Fixes ──────────────────────────────────────
+apply-kernel-fixes:
+	@echo \"==> Applying kernel stability fixes (IOMMU, ASPM, Port PM) …\"
+	@sudo sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash iommu=soft pci=realloc pcie_port_pm=off thunderbolt.pcie_aspm=0\"/' /etc/default/grub
+	@sudo update-grub
+	@echo \"    Done. Please reboot if you haven't already.\"
 
 ## ── Prerequisites ────────────────────────────────────────────────
 install-prerequisites:

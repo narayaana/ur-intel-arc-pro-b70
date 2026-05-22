@@ -9,6 +9,7 @@ runtime stack, and benchmark Qwen 3.6 35B-family models under Ollama.
 - [Host Hardware](#host-hardware)
 - [eGPU Hardware](#egpu-hardware)
 - [Objectives](#objectives)
+- [Stability Fixes (Tuxedo/AMD Ryzen)](#stability-fixes-tuxedoamd-ryzen)
 - [Quick Start](#quick-start)
 - [Makefile Targets](#makefile-targets)
 - [Workflows](#workflows)
@@ -42,6 +43,30 @@ runtime stack, and benchmark Qwen 3.6 35B-family models under Ollama.
 3. Benchmark performance with:
    - `qwen3.6:35b-a3b-coding-nvfp4`
    - `qwen3.6:35b` (aliased as `qwen3.6:latest`)
+
+## Stability Fixes (Tuxedo/AMD Ryzen)
+
+To prevent the "Retimer Disconnect" loop (where the eGPU disconnects every 10 seconds), the following configurations were applied:
+
+### BIOS Settings
+- **Graphics Aperture Size:** Set to **4G** (to free up PCIe address space).
+- **Above 4G Decoding:** Enabled.
+- **Re-Size BAR Support:** Enabled.
+- **Kernel DMA Protection:** Disabled.
+
+### Kernel Parameters (GRUB)
+Added the following to `GRUB_CMDLINE_LINUX_DEFAULT`:
+- `iommu=soft`: Bypasses hardware IOMMU blocks for large VRAM mapping.
+- `pci=realloc`: Forces kernel to reallocate PCIe resources.
+- `pcie_port_pm=off`: Disables PCIe port power management (stops the retimer drop).
+- `thunderbolt.pcie_aspm=0`: Disables Thunderbolt ASPM power saving.
+
+### Hardware (UT4G Board)
+- **SW1 Switch (Power):** Set to **Position 2 (Force)**. This keeps the ATX PSU permanently powered on, preventing the link from dropping during the Power Delivery (PD) negotiation between the laptop and the enclosure.
+- **J1 Header (PCIe Link):** Jumper installed (shorted). This forces **PCIe Gen 3** speeds. USB4/Thunderbolt eGPU links are often unstable at Gen 4 over standard cables, leading to the 10-second "retimer disconnect" loop.
+
+> [!NOTE]
+> **Investigative Trial:** On this specific Tuxedo/AMD Ryzen setup, it is suspected that `iommu=soft` and `pcie_port_pm=off` were the primary software "winners," while forcing **Gen 3** was the critical hardware fix. Further testing is planned to isolate the single most impactive setting.
 
 ## Quick Start
 
