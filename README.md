@@ -6,15 +6,155 @@ runtime stack, and benchmark Qwen 3.6 35B-family models under Ollama.
 
 ## Table of Contents
 
+- [⚠️ Critical: Cold Boot Required](#-critical-cold-boot-required)
 - [Host Hardware](#host-hardware)
 - [eGPU Hardware](#egpu-hardware)
 - [Objectives](#objectives)
+- [Software Stack](#software-stack)
 - [Stability Fixes (Tuxedo/AMD Ryzen)](#stability-fixes-tuxedoamd-ryzen)
 - [Quick Start](#quick-start)
 - [Makefile Targets](#makefile-targets)
 - [Workflows](#workflows)
 - [References](#references)
 - [Output](#output)
+
+## ⚠️ Critical: Cold Boot Required
+
+> [!IMPORTANT]
+> **Never use `reboot` on this laptop while the eGPU is connected.** Always do a full
+> `sudo shutdown -h now` followed by a power-cycle of the UT4G-BK7 enclosure.
+
+### Symptom
+After a warm reboot, the 32 GB VRAM window vanishes from `lspci`:
+
+```
+$ sudo lspci -v -d 8086:e223
+0a:00.0 VGA compatible controller: Intel Corporation Battlemage G31
+        Memory at c5000000 (64-bit, prefetchable) [size=16M]   ← only this line
+        # the "[size=32G]" line is gone
+```
+
+> [!NOTE]
+> **How to identify your card.** All commands below address the card by
+> **vendor:device ID** — stable across reboots, port changes, and reseating —
+> not by PCI BDF (`0a:00.0` in this example), which can shift.
+>
+> Find the ID for any GPU on your system:
+>
+> ```bash
+> lspci -nn | grep -iE 'vga|3d|display'
+> # Example output line:
+> #   0a:00.0 VGA compatible controller [0300]: Intel Corporation \
+> #           Battlemage G31 [Intel Graphics] [8086:e223] (rev ...)
+> #                                            ^^^^^^^^^^^
+> #                                            vendor:device
+> ```
+>
+> The bracketed `[vvvv:dddd]` at the end is what you want: `vvvv` =
+> vendor (Intel = `8086`, AMD = `1002`, NVIDIA = `10de`), `dddd` = device.
+>
+> This README uses **`8086:e223`** because that's the Battlemage G31 in *this*
+> setup. A different Arc Pro variant, a future Intel GPU, or any non-Intel card
+> will have a different device ID — swap it in the commands below.
+> The Battlemage display engine is on a separate function (e.g. `[8086:e224]`)
+> and is usually irrelevant for compute workloads.
+
+`xe` then refuses to bind (`[drm] Failed to resize BAR2 to 32768M (-EBUSY)`,
+`[drm] *ERROR* pci resource is not valid`), no `/dev/dri/card*` is created for
+the Arc Pro, and the eGPU is **unusable for compute**.
+
+### Root cause
+The GPU's SR-IOV PF controller state persists across warm reboots. Once stuck
+in "SR-IOV PF Active", the kernel reserves a 32 GB aggregate VF BAR that
+collides with the PF's 32 GB BAR 2; the PF BAR is then dropped. Verified by
+journal comparison: three consecutive cold-boot sessions had it working; the
+first warm reboot (13 seconds between shutdown and next boot) broke it; the
+next full power-cycle restored it.
+
+### Fix / recovery procedure
+
+1. `sudo shutdown -h now` — full halt, not `reboot`
+2. Switch off the **UT4G-BK7 enclosure** at its power switch (or unplug it from mains)
+3. Wait **30 seconds** for capacitors to discharge and the SR-IOV controller to reset
+4. Power the eGPU back on **first**; wait for it to come up (fan steady, LEDs steady)
+5. Power on the laptop
+
+### Verify
+
+```bash
+# Resolve the Arc Pro's PCI address dynamically (BDF can shift across boots).
+# Always use the vendor:device ID 8086:e223 (Intel : Battlemage G31).
+ARC_BDF=$(lspci -D -d 8086:e223 | awk '{print $1}')
+echo "Arc Pro at: ${ARC_BDF:-NOT FOUND}"
+
+# 1. PCI BARs — second memory line must show size=32G
+sudo lspci -v -d 8086:e223
+
+# 2. Driver bound — must resolve to .../drivers/xe
+readlink /sys/bus/pci/devices/${ARC_BDF}/driver
+
+# 3. DRM device nodes — must show card0 + renderD128 (Arc) AND card1 + renderD129 (Radeon)
+ls -l /dev/dri/
+
+# 4. (Optional) OpenCL view — clinfo should list "Intel(R) Graphics [0xe223]"
+clinfo -l 2>/dev/null
+```
+
+Expected good state for steps 1–3 (the leading `0a:00.0` BDF will vary):
+
+```
+$ sudo lspci -v -d 8086:e223
+0a:00.0 VGA compatible controller: Intel Corporation Battlemage G31
+        Memory at 7000000000 (64-bit, prefetchable) [size=16M]
+        Memory at 6800000000 (64-bit, prefetchable) [size=32G]   ← this is the key line
+        ...
+        Kernel driver in use: xe
+
+$ readlink /sys/bus/pci/devices/${ARC_BDF}/driver
+../../../../../../../../bus/pci/drivers/xe
+
+$ ls -l /dev/dri/
+crw-rw---- 1 root video    226,   0 ... card0           ← Arc Pro
+crw-rw---- 1 root video    226,   1 ... card1           ← Radeon 780M iGPU
+crw-rw---- 1 root render   226, 128 ... renderD128      ← Arc Pro compute
+crw-rw---- 1 root render   226, 129 ... renderD129      ← Radeon compute
+```
+
+If `ARC_BDF` comes back empty, the eGPU isn't detected at all — check the
+cable, enclosure power, and J1/SW1 hardware switches (see
+[Stability Fixes](#stability-fixes-tuxedoamd-ryzen)).
+If `/dev/dri/` is missing `card0` / `renderD128`, the Arc Pro is present but
+the BAR is broken — re-do the cold-boot procedure above.
+
+Detailed diagnostic timeline and dmesg evidence:
+[`docs/2026-05-23-bar2-sriov-fix-plan.md`](docs/2026-05-23-bar2-sriov-fix-plan.md).
+
+## What works today / what doesn't (2026-05-23 status)
+
+| Backend | Port | Status | Notes |
+|---|---|---|---|
+| **IPEX-LLM portable Ollama** (`tools/ipex-llm-ollama-portable/`) | 11435 | ✅ **works** for supported architectures | `qwen2.5-coder:latest` confirmed end-to-end on Arc Pro. Last build dated 2025-07-25, no newer official release. |
+| System Ollama (`/usr/local/bin/ollama serve`) | 11434 | ✅ works | CPU only, no SYCL env. Default `ollama` CLI hits this port — use `OLLAMA_HOST=127.0.0.1:11435` to target the IPEX-LLM one. |
+| **Upstream llama.cpp + SYCL** (`../llama.cpp/tuxedo-arc/`) | 11436 | ⚠️ **broken on Battlemage right now** | Build succeeds, server starts, detects 32 GB VRAM — then crashes during KV cache init with `xe ... Engine reset: engine_class=ccs` + libc protection fault. See [`../llama.cpp/tuxedo-arc/README.md`](../llama.cpp/tuxedo-arc/README.md) for the full investigation. |
+| Same binary on CPU (`--n-gpu-layers 0 --device none`) | any | ✅ works | Proves the binary, model, and API are sound — the broken piece is exclusively the SYCL GPU code path on Battlemage. |
+
+### Models tested
+
+| Model | IPEX-LLM (11435) | Upstream llama.cpp SYCL (11436) |
+|---|---|---|
+| `qwen2.5-coder:latest` | ✅ inference returns text | ❌ same crash as below |
+| `qwen3.6:latest` (35B MoE) | ❌ `unknown model architecture: 'qwen35moe'` (build too old) | ❌ crash; also GGUF has `qwen35moe.rope.dimension_sections` array length mismatch |
+| `aya-expanse:latest` (`command-r`) | ❌ SYCL XMX SDP kernel assertion | not retested |
+
+### Bottom line
+
+- **Day-to-day inference works** via IPEX-LLM portable on port 11435 for any
+  architecture that build (July 2025) knows — Qwen 2.5, Llama, Mistral, etc.
+- **Cutting-edge architectures** (`qwen35moe`, anything added to upstream
+  llama.cpp after July 2025) currently **have no working GPU path** on this
+  hardware: IPEX-LLM doesn't know the arch yet, and upstream llama.cpp's SYCL
+  backend has a Battlemage stability bug we've reproduced and fully isolated.
+- **Cold-boot rule** still applies for every restart with the eGPU connected.
 
 ## Host Hardware
 
@@ -43,6 +183,22 @@ runtime stack, and benchmark Qwen 3.6 35B-family models under Ollama.
 3. Benchmark performance with:
    - `qwen3.6:35b-a3b-coding-nvfp4`
    - `qwen3.6:35b` (aliased as `qwen3.6:latest`)
+
+## Software Stack
+
+This project leverages the modern Intel AI software ecosystem to enable Battlemage acceleration on Linux:
+
+### oneAPI Base Toolkit / SYCL
+The foundational programming model for Intel GPUs. **SYCL** is an open-standard C++ based language that serves as the equivalent to NVIDIA's CUDA, allowing Ollama to dispatch compute kernels to the Arc Pro B70.
+
+### IPEX-LLM
+Short for **Intel Extension for PyTorch** (optimized for Large Language Models). It provides the critical low-level kernel optimizations and quantization support (FP16, INT4, FP4) needed to run 35B+ parameter models efficiently on consumer and pro Intel GPUs.
+
+### Level Zero (L0)
+A low-level, high-performance interface to the GPU hardware. It acts as the modern successor to OpenCL for compute-intensive tasks, providing lower overhead and better control over the `xe` driver.
+
+### The `xe` Kernel Driver
+The next-generation Linux kernel driver specifically designed for the Xe-HPG (Arc) and Xe2-HPG (Battlemage) architectures. It replaces the older `i915` driver and is essential for stable USB4/eGPU connectivity and high-speed memory management.
 
 ## Stability Fixes (Tuxedo/AMD Ryzen)
 

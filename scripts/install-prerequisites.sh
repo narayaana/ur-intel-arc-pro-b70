@@ -62,7 +62,7 @@ else
     echo "    Quick one-liner (download latest nightly):"
     echo "      mkdir -p $OLLAMA_PORTABLE_DIR"
     echo "      cd $OLLAMA_PORTABLE_DIR"
-    echo "      curl -L 'https://github.com/ipex-llm/ipex-llm/releases/download/v2.3.0-nightly/ollama-portable-ubuntu.tgz' -o ollama-portable.tgz"
+    echo "      curl -L 'https://github.com/ipex-llm/ipex-llm/releases/download/v2.3.0-nightly/ollama-ipex-llm-2.3.0b20250725-ubuntu.tgz' -o ollama-portable.tgz"
     echo "      tar -xvf ollama-portable.tgz"
     echo "      ./start-ollama.sh"
 fi
