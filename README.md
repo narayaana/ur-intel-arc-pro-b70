@@ -152,8 +152,12 @@ Detailed diagnostic timeline and dmesg evidence:
   architecture that build (July 2025) knows — Qwen 2.5, Llama, Mistral, etc.
 - **Cutting-edge architectures** (`qwen35moe`, anything added to upstream
   llama.cpp after July 2025) currently **have no working GPU path** on this
-  hardware: IPEX-LLM doesn't know the arch yet, and upstream llama.cpp's SYCL
-  backend has a Battlemage stability bug we've reproduced and fully isolated.
+  hardware *via SYCL* — but **the community converges on Vulkan as a
+  working alternative** (~3× faster than SYCL on Battlemage right now per
+  llama.cpp Issue #22413). Plus there's a community cherry-pick repo
+  ([Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes](https://github.com/Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes))
+  that fixes our exact "MoE slot-init SEGV" symptom. Detailed recipes in
+  [`../llama.cpp/tuxedo-arc/README.md`](../llama.cpp/tuxedo-arc/README.md).
 - **Cold-boot rule** still applies for every restart with the eGPU connected.
 
 ## Host Hardware
