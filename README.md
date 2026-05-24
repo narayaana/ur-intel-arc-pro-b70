@@ -129,35 +129,32 @@ the BAR is broken — re-do the cold-boot procedure above.
 Detailed diagnostic timeline and dmesg evidence:
 [`docs/2026-05-23-bar2-sriov-fix-plan.md`](docs/2026-05-23-bar2-sriov-fix-plan.md).
 
-## What works today / what doesn't (2026-05-23 status)
+## What works today / what doesn't (2026-05-24 status)
 
 | Backend | Port | Status | Notes |
 |---|---|---|---|
-| **IPEX-LLM portable Ollama** (`tools/ipex-llm-ollama-portable/`) | 11435 | ✅ **works** for supported architectures | `qwen2.5-coder:latest` confirmed end-to-end on Arc Pro. Last build dated 2025-07-25, no newer official release. |
+| **IPEX-LLM portable Ollama** (`tools/ipex-llm-ollama-portable/`) | 11435 | ✅ **works** for supported architectures | `qwen2.5-coder:latest` confirmed end-to-end on Arc Pro. Last build dated 2025-07-25, no newer official release — doesn't know `qwen35moe`. |
 | System Ollama (`/usr/local/bin/ollama serve`) | 11434 | ✅ works | CPU only, no SYCL env. Default `ollama` CLI hits this port — use `OLLAMA_HOST=127.0.0.1:11435` to target the IPEX-LLM one. |
-| **Upstream llama.cpp + SYCL** (`../llama.cpp/tuxedo-arc/`) | 11436 | ⚠️ **broken on Battlemage right now** | Build succeeds, server starts, detects 32 GB VRAM — then crashes during KV cache init with `xe ... Engine reset: engine_class=ccs` + libc protection fault. See [`../llama.cpp/tuxedo-arc/README.md`](../llama.cpp/tuxedo-arc/README.md) for the full investigation. |
-| Same binary on CPU (`--n-gpu-layers 0 --device none`) | any | ✅ works | Proves the binary, model, and API are sound — the broken piece is exclusively the SYCL GPU code path on Battlemage. |
+| **Upstream llama.cpp + SYCL** (`../llama.cpp/tuxedo-arc/`) | 11436 | ✅ **works** (2026-05-24, fixed via community env tweak) | `qwen2.5-coder` running at ~75 tok/s generation on Arc Pro via SYCL. Fix was 1-line: drop `SYCL_CACHE_PERSISTENT=1` from start-server.sh + add `UR_L0_ENABLE_RELAXED_ALLOCATION_LIMITS=1`. Battlemage is finicky; full recipe in [`../llama.cpp/tuxedo-arc/README.md`](../llama.cpp/tuxedo-arc/README.md). |
+| Same binary on CPU (`--n-gpu-layers 0 --device none`) | any | ✅ works | Useful for sanity-checking model-file issues (no GPU dependency). |
 
 ### Models tested
 
 | Model | IPEX-LLM (11435) | Upstream llama.cpp SYCL (11436) |
 |---|---|---|
 | `qwen2.5-coder:latest` | ✅ inference returns text | ❌ same crash as below |
-| `qwen3.6:latest` (35B MoE) | ❌ `unknown model architecture: 'qwen35moe'` (build too old) | ❌ crash; also GGUF has `qwen35moe.rope.dimension_sections` array length mismatch |
+| `qwen3.6:latest` (35B MoE) | ❌ `unknown model architecture: 'qwen35moe'` (build too old) | ✅ **48 tok/s generation** via Unsloth GGUF (`make -C ../llama.cpp/tuxedo-arc download-qwen3.6-35b`); Ollama-pulled blob has a `dimension_sections` schema mismatch, the Unsloth one is fine |
 | `aya-expanse:latest` (`command-r`) | ❌ SYCL XMX SDP kernel assertion | not retested |
 
 ### Bottom line
 
-- **Day-to-day inference works** via IPEX-LLM portable on port 11435 for any
-  architecture that build (July 2025) knows — Qwen 2.5, Llama, Mistral, etc.
-- **Cutting-edge architectures** (`qwen35moe`, anything added to upstream
-  llama.cpp after July 2025) currently **have no working GPU path** on this
-  hardware *via SYCL* — but **the community converges on Vulkan as a
-  working alternative** (~3× faster than SYCL on Battlemage right now per
-  llama.cpp Issue #22413). Plus there's a community cherry-pick repo
-  ([Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes](https://github.com/Hal9000AIML/arc-pro-b70-ubuntu-gpu-speedup-bugfixes))
-  that fixes our exact "MoE slot-init SEGV" symptom. Detailed recipes in
-  [`../llama.cpp/tuxedo-arc/README.md`](../llama.cpp/tuxedo-arc/README.md).
+- **Day-to-day inference works** via IPEX-LLM portable on port 11435 (for
+  architectures it knows — Qwen 2.5, Llama, Mistral) OR via upstream
+  llama.cpp + SYCL on port 11436 (now stable after the community env fix).
+- **Cutting-edge architectures** like `qwen35moe` (Qwen 3.6 35B) work on
+  the upstream SYCL path once you have a properly-converted GGUF — the
+  Ollama registry's blob has a metadata mismatch, but other sources
+  (Hugging Face official Qwen GGUFs) should work.
 - **Cold-boot rule** still applies for every restart with the eGPU connected.
 
 ## Host Hardware
