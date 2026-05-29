@@ -143,9 +143,27 @@ Detailed diagnostic timeline and dmesg evidence:
 
 | Model | IPEX-LLM (11435) | Upstream llama.cpp SYCL (11436) |
 |---|---|---|
-| `qwen2.5-coder:latest` | ✅ inference returns text | ❌ same crash as below |
+| `qwen2.5-coder:latest` | ✅ inference returns text | ✅ 75 tok/s generation (after env fix, 2026-05-24) |
 | `qwen3.6:latest` (35B MoE) | ❌ `unknown model architecture: 'qwen35moe'` (build too old) | ✅ **48 tok/s generation** via Unsloth GGUF (`make -C ../llama.cpp/tuxedo-arc download-qwen3.6-35b`); Ollama-pulled blob has a `dimension_sections` schema mismatch, the Unsloth one is fine |
+| `gemma4:31b` (text + vision; **no audio**) | not tested | ✅ text + vision via Unsloth GGUF + `mmproj-F16.gguf` (`make download-gemma4-31b`); text 50.5 pp / 12.9 tg t/s; vision parses shapes correctly; **audio rejected** by design — see note below |
 | `aya-expanse:latest` (`command-r`) | ❌ SYCL XMX SDP kernel assertion | not retested |
+
+> [!IMPORTANT]
+> **`gemma4:31b` is NOT audio-capable, despite what the Ollama model list may suggest.**
+> Google's official model card for `google/gemma-4-31b-it` lists modalities as
+> **text + image only** (*"Audio Encoder Parameters: No Audio"*). Audio support in
+> the gemma4 family ships **only** in the smaller `E2B` (2.3 B effective) and `E4B`
+> (4.5 B effective) variants. Sending an `input_audio` payload to a llama.cpp
+> server loaded with the 31B mmproj returns
+> `"audio input is not supported - hint: ... you may need to provide the mmproj"`
+> — there is **no** audio mmproj for 31B because the model architecture has no
+> audio cross-attention slots. For audio + heavy tasking in one model on this
+> hardware: look at Qwen2.5-Omni-7B or wait for Nemotron-Omni
+> ([llama.cpp PR #22520](https://github.com/ggml-org/llama.cpp/pull/22520),
+> draft). Verified 2026-05-29 against
+> [the model card](https://huggingface.co/google/gemma-4-31b-it) and
+> [the Unsloth GGUF repo file listing](https://huggingface.co/unsloth/gemma-4-31B-it-GGUF/tree/main)
+> (only `mmproj-{BF16,F16,F32}.gguf` published — precision-only variants, all vision).
 
 ### Bottom line
 
